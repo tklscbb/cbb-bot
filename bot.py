@@ -184,7 +184,7 @@ def card_posted(state, d, picks):
         fire = " 🔥" if i <= 2 else ""
         lines.append(f"{i}. <b>{label(p)}</b> ({fmt_odds(p['odds'])}){fire}")
         if not is_total(p): lines.append(f"    {p['matchup']}")
-    lines += ["", "1 unit each. Lock these fuckers in."]
+    lines += ["", "1u each lock these fuckers in"]
     once(state, f"card|{d}", "\n".join(lines))
 
 def line_moves(state, p, e):
@@ -200,12 +200,12 @@ def line_moves(state, p, e):
     vs_bet = ln - p["line"]
     if is_total(p): ours = (vs_bet < 0) if p["pick"] == "Under" else (vs_bet > 0)
     else: ours = vs_bet < 0
-    if vs_bet == 0: tag = "Same number, just the juice moving. Nothing to cry about."
-    elif ours: tag = f"Moved {abs(vs_bet):g} our way. We're beating the fuckin market again."
-    else: tag = f"Moved {abs(vs_bet):g} against us. Who gives a fuck, still riding."
+    if vs_bet == 0: tag = "same number just the juice moving nothing to cry about"
+    elif ours: tag = f"moved {abs(vs_bet):g} our way.. we're beating the fuckin market AGAIN"
+    else: tag = f"moved {abs(vs_bet):g} against us who gives a fuck still riding"
     if is_total(p): now_s = f"{ln:g}"
     else: now_s = fmt_line(ln)
-    send(f"<b>Line move: {label(p)}</b>\nWe got {p['line'] if is_total(p) else fmt_line(p['line'])} ({fmt_odds(p['odds'])}), it's {now_s} ({fmt_odds(od)}) now.\n{tag}")
+    send(f"<b>Line move: {label(p)}</b>\nwe got {p['line'] if is_total(p) else fmt_line(p['line'])} ({fmt_odds(p['odds'])}) its {now_s} ({fmt_odds(od)}) now\n{tag}")
     state["lines"][key] = {"line": ln, "odds": od}
 
 def live(state, p, e):
@@ -214,13 +214,13 @@ def live(state, p, e):
     if t["state"] == "pre": return
     m, score, pts = margin(e, p)
     if t["state"] == "in":
-        once(state, f"tip|{key}", f"<b>{label(p)}</b> just tipped. Let's fuckin ride.")
+        once(state, f"tip|{key}", f"<b>{label(p)}</b> just tipped lets fuckin RIDE")
         if t.get("name") == "STATUS_HALFTIME":
             extra = ""
             if is_total(p): extra = f"\nOn pace for about {pts * 2}, line's {p['line']:g}."
-            if m > 0: status = f"Up {abs(m):g} on the number. Cooking these clowns."
-            elif m == 0: status = "Dead on the number. Coin flip half, fuck it."
-            else: status = f"Down {abs(m):g} on the number. Need a big fuckin 2nd half."
+            if m > 0: status = f"up {abs(m):g} on the number cooking these clowns"
+            elif m == 0: status = "dead on the number coin flip half fuck it"
+            else: status = f"down {abs(m):g} on the number need a big fuckin 2nd half"
             once(state, f"half|{key}", f"<b>HALF: {label(p)}</b>\n{score}{extra}\n{status}")
         period, secs = st.get("period", 1), clock_secs(st)
         if period >= 2 and secs <= SWEAT_SECS:
@@ -231,12 +231,12 @@ def live(state, p, e):
             else:
                 close = abs(m) <= SWEAT_SPREAD
             if close:
-                msg = f"Up {abs(m):g} on the number. Hold the fuck on." if m > 0 else (f"Down {abs(m):g} on the number. Need a fuckin bucket." if m < 0 else "Dead on the number. Brutal as fuck.")
+                msg = f"up {abs(m):g} on the number HOLD the fuck on" if m > 0 else (f"down {abs(m):g} on the number need a fuckin bucket" if m < 0 else "dead on the number brutal as fuck")
                 once(state, f"sweat|{key}|{period}", f"<b>SWEAT ALERT: {label(p)}</b>\n{st.get('displayClock')} left. {score}\n{msg}")
     elif t["state"] == "post" and t.get("completed"):
         r = "W" if m > 0 else ("L" if m < 0 else "P")
         state.setdefault("results", {})[key] = r
-        head = {"W": f"<b>CASH. {label(p)}</b> ✅ Never fuckin doubted it.", "L": f"<b>L. {label(p)}</b> didn't get there. Fuck it, onto the next.", "P": f"<b>Push. {label(p)}</b>, money back."}[r]
+        head = {"W": f"<b>CASHHH {label(p)}</b> ✅ never fuckin doubted it", "L": f"<b>L. {label(p)}</b> didnt get there.. fuck it onto the next", "P": f"<b>push {label(p)}</b> money back"}[r]
         once(state, f"final|{key}", f"{head}\nFinal: {score}")
 
 def recap(state, d, picks):
@@ -247,7 +247,7 @@ def recap(state, d, picks):
     units = sum(payout(p["odds"], 1) if res[f"{d}|{label(p)}"] == "W" else (-1 if res[f"{d}|{label(p)}"] == "L" else 0) for p in picks)
     day = datetime.fromisoformat(d).strftime("%a %-m/%-d").upper()
     rec = f"{w}-{l}" + (f"-{pu}" if pu else "")
-    vibe = "W night. Bag fuckin secured." if units > 0 else ("Rough one. Fuck it, same process tomorrow." if units < 0 else "Broke even. Fuck it, we move.")
+    vibe = "W NIGHT bag fuckin secured" if units > 0 else ("rough one fuck it same process tmrw" if units < 0 else "broke even fuck it we move")
     lines = [f"<b>{day} RECAP</b>", f"{rec}, {units:+.2f}u"]
     lines += ["", vibe]
     once(state, f"recap|{d}", "\n".join(lines))
@@ -264,7 +264,7 @@ def tomorrow_lines(state):
     day = datetime.fromisoformat(d).strftime("%a %-m/%-d").upper()
     for th in (0.5, 0.9):
         if pct >= th:
-            once(state, f"posted|{d}|{th}", f"<b>{day} lines are {int(th*100)}%+ up</b> ({withodds}/{len(ev)} games). Card's cooking, stay ready.")
+            once(state, f"posted|{d}|{th}", f"<b>{day} lines are {int(th*100)}%+ up</b> ({withodds}/{len(ev)} games) cards cooking stay ready")
 
 def main():
     state = load_state()
