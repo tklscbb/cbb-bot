@@ -1,0 +1,291 @@
+"""CBB Edge Telegram bot.
+Runs every few minutes on GitHub Actions. Reads the night's card from the
+published Edge Strategy tab, watches DraftKings lines and live ESPN scores,
+and texts you on Telegram.
+"""
+import csv, io, json, os, re, difflib
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+import requests
+
+TOKEN = os.environ["TELEGRAM_TOKEN"]
+CHAT = os.environ["TELEGRAM_CHAT_ID"]
+CARD_URL = os.environ["CARD_CSV_URL"]
+STATE_FILE = "state/state.json"
+ET = ZoneInfo("America/New_York")
+ESPN = "https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/"
+ACCOUNTS = [("$25k", 250), ("$10k", 100)]   # name, bet size
+MOVE_PTS = 1.0        # alert when the line moves this many points
+MOVE_CENTS = 10       # or the juice moves this many cents
+SWEAT_SECS = 300      # last 5 minutes
+SWEAT_SPREAD = 3      # within 3 points of the number
+SWEAT_TOTAL = 4       # projected total within 4 of the number
+
+# Torvik/KenPom names on the card -> ESPN names, where they differ
+ALIAS = {
+    "UMKC": "Kansas City", "Tennessee Martin": "UT Martin", "Nicholls St.": "Nicholls",
+    "McNeese St.": "McNeese", "SIU Edwardsville": "SIUE", "N.C. State": "NC State",
+    "Southeast Missouri St.": "SE Missouri", "Cal St. Northridge": "CSU Northridge",
+    "Cal St. Fullerton": "Fullerton", "Cal St. Bakersfield": "Bakersfield",
+    "Louisiana Monroe": "UL Monroe", "Texas A&M Corpus Chris": "Texas A&M-CC",
+    "Maryland Eastern Shore": "MD Eastern", "Mississippi": "Ole Miss",
+    "Miami FL": "Miami", "Nebraska Omaha": "Omaha", "LIU": "Long Island",
+    "Illinois Chicago": "UIC", "Fairleigh Dickinson": "FDU", "Connecticut": "UConn",
+    "Gardner Webb": "Gardner-Webb", "Bethune Cookman": "Bethune", "New Orleans": "LSU N Orleans",
+    "Loyola Marymount": "LMU", "Cal Baptist": "CA Baptist", "East Tennessee St.": "ETSU",
+    "Middle Tennessee": "MTSU", "Appalachian St.": "App State", "Jacksonville St.": "Jax State",
+    "USC Upstate": "SC Upstate", "South Carolina St.": "SC State", "Florida Gulf Coast": "FGCU",
+    "Florida Atlantic": "FAU", "Abilene Christian": "Abilene Chrstn",
+}
+
+# ---------------------------------------------------------------- helpers
+def now(): return datetime.now(ET)
+def load_state():
+    try: return json.load(open(STATE_FILE))
+    except Exception: return {"sent": {}, "lines": {}, "posted": {}}
+def save_state(s):
+    os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
+    json.dump(s, open(STATE_FILE, "w"), indent=1)
+
+def send(text):
+    r = requests.post(f"https://api.telegram.org/bot{TOKEN}/sendMessage",
+                      data={"chat_id": CHAT, "text": text, "parse_mode": "HTML",
+                            "disable_web_page_preview": "true"}, timeout=20)
+    if not r.ok: print("telegram error", r.status_code, r.text[:200])
+    return r.ok
+
+def once(state, key, text):
+    """Send a message only the first time for this key."""
+    if key in state["sent"]: return
+    if send(text): state["sent"][key] = now().isoformat()
+
+def get(url):
+    r = requests.get(url, timeout=20, headers={"User-Agent": "Mozilla/5.0"})
+    r.raise_for_status(); return r
+
+def num(x):
+    try: return float(str(x).replace("+", "").replace("o", "").replace("u", ""))
+    except Exception: return None
+
+def norm(n):
+    n = n.lower().replace("&", " and ").replace("st.", "state").replace("saint ", "st ")
+    n = re.sub(r"[^a-z0-9 ]", " ", n)
+    return re.sub(r"\s+", " ", n).strip()
+
+def fmt_line(x): return f"{x:+g}"
+def fmt_odds(o): return f"{int(o):+d}" if o is not None else ""
+def payout(odds, stake):
+    return stake * (100 / -odds if odds < 0 else odds / 100)
+
+# ---------------------------------------------------------------- card
+def read_card():
+    """Return {date: [pick, ...]} from the published Edge Strategy tab."""
+    text = get(CARD_URL).text
+    out = {}
+    for r in csv.reader(io.StringIO(text)):
+        if len(r) < 6 or not re.match(r"^\d{1,2}/\d{1,2}/\d{4}$", r[0].strip()): continue
+        d = datetime.strptime(r[0].strip(), "%m/%d/%Y").date().isoformat()
+        line, odds = num(r[3]), num(r[4])
+        if line is None or odds is None: continue
+        away, _, home = r[1].partition(" at ")
+        out.setdefault(d, []).append({
+            "date": d, "matchup": r[1].strip(), "away": away.strip(), "home": home.strip(),
+            "pick": r[2].strip(), "line": line, "odds": odds,
+            "edge": num(r[6]) if len(r) > 6 else None,
+        })
+    return out
+
+def is_total(p): return p["pick"] in ("Over", "Under")
+def label(p):
+    if is_total(p): return f"{p['away']}/{p['home']} {p['pick']} {p['line']:g}"
+    return f"{p['pick']} {fmt_line(p['line'])}"
+
+# ---------------------------------------------------------------- espn
+_sb = {}
+def scoreboard(d):
+    if d not in _sb:
+        _sb[d] = get(ESPN + f"scoreboard?dates={d.replace('-', '')}&groups=50&limit=400").json().get("events", [])
+    return _sb[d]
+
+def team_names(c):
+    t = c["team"]
+    return [t.get(k, "") for k in ("shortDisplayName", "location", "displayName", "abbreviation")]
+
+def match_score(card_name, names):
+    target = norm(ALIAS.get(card_name, card_name))
+    best = 0
+    for n in names:
+        nn = norm(n)
+        if not nn: continue
+        if nn == target: return 1.0
+        best = max(best, difflib.SequenceMatcher(None, nn, target).ratio())
+    return best
+
+def find_game(p):
+    best, bestscore = None, 0
+    for e in scoreboard(p["date"]):
+        cs = e["competitions"][0]["competitors"]
+        h = next(c for c in cs if c["homeAway"] == "home"); a = next(c for c in cs if c["homeAway"] == "away")
+        s1 = match_score(p["away"], team_names(a)) + match_score(p["home"], team_names(h))
+        s2 = match_score(p["away"], team_names(h)) + match_score(p["home"], team_names(a))  # neutral flips
+        sc = max(s1, s2)
+        if sc > bestscore: best, bestscore = e, sc
+    return best if bestscore >= 1.4 else None
+
+def sides(e, p):
+    """Return (pick_competitor, other_competitor, pick_is_home) for a spread pick."""
+    cs = e["competitions"][0]["competitors"]
+    h = next(c for c in cs if c["homeAway"] == "home"); a = next(c for c in cs if c["homeAway"] == "away")
+    if match_score(p["pick"], team_names(h)) >= match_score(p["pick"], team_names(a)):
+        return h, a, True
+    return a, h, False
+
+def dk_line(e, p):
+    """Current DraftKings line and odds for this pick, from the game summary."""
+    s = get(ESPN + f"summary?event={e['id']}").json()
+    pc = next((x for x in s.get("pickcenter", []) if "draft" in (x.get("provider", {}).get("name", "").lower())), None)
+    if not pc: return None, None
+    if is_total(p):
+        ln = num(pc.get("overUnder"))
+        od = num(pc.get("overOdds" if p["pick"] == "Over" else "underOdds"))
+        return ln, od
+    _, _, home = sides(e, p)
+    sp = num(pc.get("spread"))
+    if sp is None: return None, None
+    ln = sp if home else -sp
+    od = num(((pc.get("homeTeamOdds") if home else pc.get("awayTeamOdds")) or {}).get("spreadOdds"))
+    return ln, od
+
+def clock_secs(st):
+    m = re.match(r"(\d+):(\d+)", st.get("displayClock", "0:00"))
+    return int(m.group(1)) * 60 + int(m.group(2)) if m else 0
+
+def margin(e, p):
+    """How far the bet is winning (+) or losing (-) right now, and a short score string."""
+    cs = e["competitions"][0]["competitors"]
+    h = next(c for c in cs if c["homeAway"] == "home"); a = next(c for c in cs if c["homeAway"] == "away")
+    hs, as_ = int(h.get("score") or 0), int(a.get("score") or 0)
+    score = f"{a['team']['shortDisplayName']} {as_}, {h['team']['shortDisplayName']} {hs}"
+    if is_total(p):
+        pts = hs + as_
+        return (pts - p["line"] if p["pick"] == "Over" else p["line"] - pts), score, pts
+    me, other, _ = sides(e, p)
+    return int(me.get("score") or 0) - int(other.get("score") or 0) + p["line"], score, None
+
+# ---------------------------------------------------------------- jobs
+def card_posted(state, d, picks):
+    if state["sent"].get(f"card|{d}"): return
+    day = datetime.fromisoformat(d).strftime("%a %-m/%-d").upper()
+    lines = [f"🏀 <b>EDGE CARD · {day} · {len(picks)} plays</b>", ""]
+    for i, p in enumerate(sorted(picks, key=lambda x: -(x["edge"] or 0)), 1):
+        fire = " 🔥" if i <= 2 else ""
+        lines.append(f"{i}. <b>{label(p)}</b> ({fmt_odds(p['odds'])}){fire}")
+        if not is_total(p): lines.append(f"    {p['matchup']}")
+    lines += ["", "Bet: " + " · ".join(f"{n} ${s}" for n, s in ACCOUNTS)]
+    once(state, f"card|{d}", "\n".join(lines))
+
+def line_moves(state, p, e):
+    st = e["competitions"][0]["status"]["type"]["state"]
+    if st != "pre": return
+    ln, od = dk_line(e, p)
+    if ln is None: return
+    key = f"{p['date']}|{label(p)}"
+    last = state["lines"].get(key, {"line": p["line"], "odds": p["odds"]})
+    dl, do = ln - last["line"], (od - last["odds"]) if od is not None and last["odds"] is not None else 0
+    if abs(dl) < MOVE_PTS and abs(do) < MOVE_CENTS: return
+    # good for us: spread pick getting more points / laying fewer, under total going up, over total going down
+    vs_bet = ln - p["line"]
+    if is_total(p): ours = (vs_bet < 0) if p["pick"] == "Under" else (vs_bet > 0)
+    else: ours = vs_bet < 0
+    if vs_bet == 0: tag = "➖ same number, juice moved"
+    else: tag = f"✅ {abs(vs_bet):g} pts our way" if ours else f"⚠️ {abs(vs_bet):g} pts against us"
+    if is_total(p): now_s = f"{ln:g}"
+    else: now_s = fmt_line(ln)
+    send(f"📈 <b>Line move · {label(p)}</b>\nYou: {p['line'] if is_total(p) else fmt_line(p['line'])} ({fmt_odds(p['odds'])}) → Now: {now_s} ({fmt_odds(od)})\n{tag}")
+    state["lines"][key] = {"line": ln, "odds": od}
+
+def live(state, p, e):
+    c = e["competitions"][0]; st = c["status"]; t = st["type"]
+    key = f"{p['date']}|{label(p)}"
+    if t["state"] == "pre": return
+    m, score, pts = margin(e, p)
+    if t["state"] == "in":
+        once(state, f"tip|{key}", f"🟢 <b>Tip-off · {label(p)}</b>")
+        if t.get("name") == "STATUS_HALFTIME":
+            extra = ""
+            if is_total(p): extra = f"\nPace: about {pts * 2} (line {p['line']:g})"
+            status = "covering ✅" if m > 0 else ("on the number" if m == 0 else "not covering ⚠️")
+            once(state, f"half|{key}", f"⏸️ <b>Half · {label(p)}</b>\n{score}{extra}\n{status} by {abs(m):g}")
+        period, secs = st.get("period", 1), clock_secs(st)
+        if period >= 2 and secs <= SWEAT_SECS:
+            if is_total(p):
+                elapsed = (period - 1) * 1200 + (1200 - secs) if period <= 2 else 2400
+                proj = pts / elapsed * 2400 if elapsed else pts
+                close = abs(proj - p["line"]) <= SWEAT_TOTAL
+            else:
+                close = abs(m) <= SWEAT_SPREAD
+            if close:
+                once(state, f"sweat|{key}|{period}", f"😬 <b>SWEAT · {label(p)}</b>\n{st.get('displayClock')} left · {score}\n{'Winning' if m > 0 else 'Losing'} by {abs(m):g}")
+    elif t["state"] == "post" and t.get("completed"):
+        r = "W" if m > 0 else ("L" if m < 0 else "P")
+        state.setdefault("results", {})[key] = r
+        icon = {"W": "✅ WIN", "L": "❌ LOSS", "P": "➖ PUSH"}[r]
+        once(state, f"final|{key}", f"{icon} · <b>{label(p)}</b>\nFinal: {score}")
+
+def recap(state, d, picks):
+    res = state.get("results", {})
+    keys = [f"{d}|{label(p)}" for p in picks]
+    if not all(k in res for k in keys): return
+    w = sum(res[k] == "W" for k in keys); l = sum(res[k] == "L" for k in keys); pu = len(keys) - w - l
+    units = sum(payout(p["odds"], 1) if res[f"{d}|{label(p)}"] == "W" else (-1 if res[f"{d}|{label(p)}"] == "L" else 0) for p in picks)
+    day = datetime.fromisoformat(d).strftime("%a %-m/%-d").upper()
+    rec = f"{w}-{l}" + (f"-{pu}" if pu else "")
+    lines = [f"📊 <b>RECAP · {day}</b>", f"{rec} · {units:+.2f}u", ""]
+    lines += [f"{n}: {units * s:+,.0f}" for n, s in ACCOUNTS]
+    once(state, f"recap|{d}", "\n".join(lines))
+
+def tomorrow_lines(state):
+    """Heads-up when DraftKings has posted most of tomorrow's lines."""
+    n = now()
+    if not (n.hour >= 15 or n.hour < 5): return
+    d = (n.date() + timedelta(days=1 if n.hour >= 15 else 0)).isoformat()
+    ev = scoreboard(d)
+    if not ev: return
+    withodds = sum(1 for e in ev if e["competitions"][0].get("odds"))
+    pct = withodds / len(ev)
+    day = datetime.fromisoformat(d).strftime("%a %-m/%-d").upper()
+    for th in (0.5, 0.9):
+        if pct >= th:
+            once(state, f"posted|{d}|{th}", f"📋 <b>{day} lines {int(th*100)}%+ posted</b> ({withodds}/{len(ev)} games). Card coming once it's built.")
+
+def main():
+    state = load_state()
+    try:
+        cards = read_card()
+    except Exception as ex:
+        print("card read failed", ex); cards = {}
+    today = now().date()
+    for d in (today - timedelta(days=1), today, today + timedelta(days=1)):
+        d = d.isoformat(); picks = cards.get(d, [])
+        if not picks: continue
+        if d >= today.isoformat(): card_posted(state, d, picks)
+        for p in picks:
+            try:
+                e = find_game(p)
+                if not e: print("no game match for", p["matchup"]); continue
+                line_moves(state, p, e)
+                live(state, p, e)
+            except Exception as ex:
+                print("error on", p["matchup"], ex)
+        recap(state, d, picks)
+    try: tomorrow_lines(state)
+    except Exception as ex: print("tomorrow lines failed", ex)
+    # keep state small: forget anything older than 5 days
+    cutoff = (today - timedelta(days=5)).isoformat()
+    state["sent"] = {k: v for k, v in state.get("sent", {}).items() if k.split("|")[1] >= cutoff}
+    for k in ("lines", "results"):
+        state[k] = {kk: v for kk, v in state.get(k, {}).items() if kk.split("|")[0] >= cutoff}
+    save_state(state)
+
+if __name__ == "__main__":
+    main()
