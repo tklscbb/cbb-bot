@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 TOKEN = os.environ["TELEGRAM_TOKEN"].strip()
-CHAT = os.environ["TELEGRAM_CHAT_ID"].strip()
+CHATS = [c.strip() for c in os.environ["TELEGRAM_CHAT_ID"].split(",") if c.strip()]  # one or more chat IDs, comma separated
 CARD_URL = os.environ["CARD_CSV_URL"].strip()
 STATE_FILE = "state/state.json"
 ET = ZoneInfo("America/New_York")
@@ -48,11 +48,14 @@ def save_state(s):
     json.dump(s, open(STATE_FILE, "w"), indent=1)
 
 def send(text):
-    r = requests.post(f"https://api.telegram.org/bot{TOKEN}/sendMessage",
-                      data={"chat_id": CHAT, "text": text, "parse_mode": "HTML",
-                            "disable_web_page_preview": "true"}, timeout=20)
-    if not r.ok: print("telegram error", r.status_code, r.text[:200])
-    return r.ok
+    ok = False
+    for chat in CHATS:
+        r = requests.post(f"https://api.telegram.org/bot{TOKEN}/sendMessage",
+                          data={"chat_id": chat, "text": text, "parse_mode": "HTML",
+                                "disable_web_page_preview": "true"}, timeout=20)
+        if r.ok: ok = True
+        else: print("telegram error", chat, r.status_code, r.text[:200])
+    return ok
 
 def once(state, key, text):
     """Send a message only the first time for this key."""
@@ -172,7 +175,7 @@ def margin(e, p):
     me, other, _ = sides(e, p)
     return int(me.get("score") or 0) - int(other.get("score") or 0) + p["line"], score, None
 
-# ---------------------------------------------------------------- jobs
+# --------------------------------------------------------------- jobs
 def card_posted(state, d, picks):
     if state["sent"].get(f"card|{d}"): return
     day = datetime.fromisoformat(d).strftime("%a %-m/%-d").upper()
