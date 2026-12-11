@@ -266,8 +266,13 @@ def tomorrow_lines(state):
         if pct >= th:
             once(state, f"posted|{d}|{th}", f"<b>{day} lines are {int(th*100)}%+ up</b> ({withodds}/{len(ev)} games) cards cooking stay ready")
 
-def main():
-    state = load_state()
+LOOP_SECS = 30          # how often to check while a game is live
+LOOP_MAX_MIN = 50       # stay awake at most this long per run
+
+def run_once(state):
+    """One pass over the cards. Returns True if any card game is live or about to tip."""
+    _sb.clear()
+    hot = False
     try:
         cards = read_card()
     except Exception as ex:
@@ -281,6 +286,11 @@ def main():
             try:
                 e = find_game(p)
                 if not e: print("no game match for", p["matchup"]); continue
+                st = e["competitions"][0]["status"]["type"]["state"]
+                if st == "in": hot = True
+                elif st == "pre":
+                    tip = datetime.fromisoformat(e["date"].replace("Z", "+00:00"))
+                    if tip - now() < timedelta(minutes=10): hot = True
                 line_moves(state, p, e)
                 live(state, p, e)
             except Exception as ex:
@@ -294,6 +304,15 @@ def main():
     for k in ("lines", "results"):
         state[k] = {kk: v for kk, v in state.get(k, {}).items() if kk.split("|")[0] >= cutoff}
     save_state(state)
+    return hot
+
+def main():
+    """Run once; while any of our games is live, keep checking every 30s so sweat alerts are on time."""
+    import time
+    state = load_state()
+    start = time.time()
+    while run_once(state) and time.time() - start < LOOP_MAX_MIN * 60:
+        time.sleep(LOOP_SECS)
 
 if __name__ == "__main__":
     main()
