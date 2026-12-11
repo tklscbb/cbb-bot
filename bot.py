@@ -8,9 +8,9 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import requests
 
-TOKEN = os.environ["TELEGRAM_TOKEN"]
-CHAT = os.environ["TELEGRAM_CHAT_ID"]
-CARD_URL = os.environ["CARD_CSV_URL"]
+TOKEN = os.environ["TELEGRAM_TOKEN"].strip()
+CHAT = os.environ["TELEGRAM_CHAT_ID"].strip()
+CARD_URL = os.environ["CARD_CSV_URL"].strip()
 STATE_FILE = "state/state.json"
 ET = ZoneInfo("America/New_York")
 ESPN = "https://site.api.espn.com/apis/site/v2/sports/basketball/mens-college-basketball/"
