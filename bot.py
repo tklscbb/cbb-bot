@@ -97,7 +97,7 @@ def read_card():
 
 def is_total(p): return p["pick"] in ("Over", "Under")
 def label(p):
-    if is_total(p): return f"{p['away']}/{p['home']} {p['pick']} {p['line']:g}"
+    if is_total(p): return f"{p['away']} vs {p['home']} {p['pick']} {p['line']:g}"
     return f"{p['pick']} {fmt_line(p['line'])}"
 
 # ---------------------------------------------------------------- espn
