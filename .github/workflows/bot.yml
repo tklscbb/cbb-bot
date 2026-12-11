@@ -1,0 +1,36 @@
+name: cbb-edge-bot
+on:
+  schedule:
+    - cron: "*/5 * * * *"     # every 5 minutes (GitHub sometimes runs late)
+  workflow_dispatch:           # lets you run it by hand from the Actions tab
+concurrency:
+  group: cbb-edge-bot
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Restore memory
+        uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: state-${{ github.run_id }}
+          restore-keys: state-
+      - run: pip install requests
+      - name: Run bot
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          CARD_CSV_URL: ${{ secrets.CARD_CSV_URL }}
+        run: python bot.py
+      - name: Save memory
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: state-${{ github.run_id }}
