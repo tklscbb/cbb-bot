@@ -176,12 +176,12 @@ def margin(e, p):
 def card_posted(state, d, picks):
     if state["sent"].get(f"card|{d}"): return
     day = datetime.fromisoformat(d).strftime("%a %-m/%-d").upper()
-    lines = [f"🏀 <b>EDGE CARD · {day} · {len(picks)} plays</b>", ""]
+    lines = [f"<b>{day} CARD · {len(picks)} plays</b>", ""]
     for i, p in enumerate(sorted(picks, key=lambda x: -(x["edge"] or 0)), 1):
         fire = " 🔥" if i <= 2 else ""
         lines.append(f"{i}. <b>{label(p)}</b> ({fmt_odds(p['odds'])}){fire}")
         if not is_total(p): lines.append(f"    {p['matchup']}")
-    lines += ["", "Bet: " + " · ".join(f"{n} ${s}" for n, s in ACCOUNTS)]
+    lines += ["", " · ".join(f"${s} on the {n}" for n, s in ACCOUNTS) + ". Lock em in boys."]
     once(state, f"card|{d}", "\n".join(lines))
 
 def line_moves(state, p, e):
@@ -197,11 +197,12 @@ def line_moves(state, p, e):
     vs_bet = ln - p["line"]
     if is_total(p): ours = (vs_bet < 0) if p["pick"] == "Under" else (vs_bet > 0)
     else: ours = vs_bet < 0
-    if vs_bet == 0: tag = "➖ same number, juice moved"
-    else: tag = f"✅ {abs(vs_bet):g} pts our way" if ours else f"⚠️ {abs(vs_bet):g} pts against us"
+    if vs_bet == 0: tag = "Same number, just the juice moving."
+    elif ours: tag = f"Moved {abs(vs_bet):g} our way. We're ahead of the market, love to see it."
+    else: tag = f"Moved {abs(vs_bet):g} against us. Not ideal, still riding."
     if is_total(p): now_s = f"{ln:g}"
     else: now_s = fmt_line(ln)
-    send(f"📈 <b>Line move · {label(p)}</b>\nYou: {p['line'] if is_total(p) else fmt_line(p['line'])} ({fmt_odds(p['odds'])}) → Now: {now_s} ({fmt_odds(od)})\n{tag}")
+    send(f"<b>Line move: {label(p)}</b>\nWe got {p['line'] if is_total(p) else fmt_line(p['line'])} ({fmt_odds(p['odds'])}), it's {now_s} ({fmt_odds(od)}) now.\n{tag}")
     state["lines"][key] = {"line": ln, "odds": od}
 
 def live(state, p, e):
@@ -210,12 +211,14 @@ def live(state, p, e):
     if t["state"] == "pre": return
     m, score, pts = margin(e, p)
     if t["state"] == "in":
-        once(state, f"tip|{key}", f"🟢 <b>Tip-off · {label(p)}</b>")
+        once(state, f"tip|{key}", f"<b>{label(p)}</b> just tipped. Let's ride.")
         if t.get("name") == "STATUS_HALFTIME":
             extra = ""
-            if is_total(p): extra = f"\nPace: about {pts * 2} (line {p['line']:g})"
-            status = "covering ✅" if m > 0 else ("on the number" if m == 0 else "not covering ⚠️")
-            once(state, f"half|{key}", f"⏸️ <b>Half · {label(p)}</b>\n{score}{extra}\n{status} by {abs(m):g}")
+            if is_total(p): extra = f"\nOn pace for about {pts * 2}, line's {p['line']:g}."
+            if m > 0: status = f"Up {abs(m):g} on the number. Looking good."
+            elif m == 0: status = "Sitting right on the number. Coin flip half."
+            else: status = f"Down {abs(m):g} on the number. Need a 2nd half push."
+            once(state, f"half|{key}", f"<b>HALF: {label(p)}</b>\n{score}{extra}\n{status}")
         period, secs = st.get("period", 1), clock_secs(st)
         if period >= 2 and secs <= SWEAT_SECS:
             if is_total(p):
@@ -225,12 +228,13 @@ def live(state, p, e):
             else:
                 close = abs(m) <= SWEAT_SPREAD
             if close:
-                once(state, f"sweat|{key}|{period}", f"😬 <b>SWEAT · {label(p)}</b>\n{st.get('displayClock')} left · {score}\n{'Winning' if m > 0 else 'Losing'} by {abs(m):g}")
+                msg = f"Up {abs(m):g} on the number. Hold on." if m > 0 else (f"Down {abs(m):g} on the number. Need a bucket." if m < 0 else "Dead on the number. Brutal.")
+                once(state, f"sweat|{key}|{period}", f"<b>SWEAT ALERT: {label(p)}</b>\n{st.get('displayClock')} left. {score}\n{msg}")
     elif t["state"] == "post" and t.get("completed"):
         r = "W" if m > 0 else ("L" if m < 0 else "P")
         state.setdefault("results", {})[key] = r
-        icon = {"W": "✅ WIN", "L": "❌ LOSS", "P": "➖ PUSH"}[r]
-        once(state, f"final|{key}", f"{icon} · <b>{label(p)}</b>\nFinal: {score}")
+        head = {"W": f"<b>CASH. {label(p)}</b> ✅", "L": f"<b>L. {label(p)}</b> didn't get there.", "P": f"<b>Push. {label(p)}</b>, money back."}[r]
+        once(state, f"final|{key}", f"{head}\nFinal: {score}")
 
 def recap(state, d, picks):
     res = state.get("results", {})
@@ -240,8 +244,10 @@ def recap(state, d, picks):
     units = sum(payout(p["odds"], 1) if res[f"{d}|{label(p)}"] == "W" else (-1 if res[f"{d}|{label(p)}"] == "L" else 0) for p in picks)
     day = datetime.fromisoformat(d).strftime("%a %-m/%-d").upper()
     rec = f"{w}-{l}" + (f"-{pu}" if pu else "")
-    lines = [f"📊 <b>RECAP · {day}</b>", f"{rec} · {units:+.2f}u", ""]
-    lines += [f"{n}: {units * s:+,.0f}" for n, s in ACCOUNTS]
+    vibe = "W night. Bag secured." if units > 0 else ("Rough one. Same process tomorrow." if units < 0 else "Broke even. We move.")
+    lines = [f"<b>{day} RECAP</b>", f"{rec}, {units:+.2f}u", ""]
+    lines += [f"{n}: {'+' if units >= 0 else '-'}${abs(units * s):,.0f}" for n, s in ACCOUNTS]
+    lines += ["", vibe]
     once(state, f"recap|{d}", "\n".join(lines))
 
 def tomorrow_lines(state):
@@ -256,7 +262,7 @@ def tomorrow_lines(state):
     day = datetime.fromisoformat(d).strftime("%a %-m/%-d").upper()
     for th in (0.5, 0.9):
         if pct >= th:
-            once(state, f"posted|{d}|{th}", f"📋 <b>{day} lines {int(th*100)}%+ posted</b> ({withodds}/{len(ev)} games). Card coming once it's built.")
+            once(state, f"posted|{d}|{th}", f"<b>{day} lines are {int(th*100)}%+ up</b> ({withodds}/{len(ev)} games). Card's cooking.")
 
 def main():
     state = load_state()
