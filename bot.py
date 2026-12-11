@@ -184,7 +184,7 @@ def card_posted(state, d, picks):
         fire = " 🔥" if i <= 2 else ""
         lines.append(f"{i}. <b>{label(p)}</b> ({fmt_odds(p['odds'])}){fire}")
         if not is_total(p): lines.append(f"    {p['matchup']}")
-    lines += ["", " · ".join(f"${s} on the {n}" for n, s in ACCOUNTS) + ". Lock em in boys."]
+    lines += ["", "1 unit each. Lock em in boys."]
     once(state, f"card|{d}", "\n".join(lines))
 
 def line_moves(state, p, e):
@@ -248,8 +248,7 @@ def recap(state, d, picks):
     day = datetime.fromisoformat(d).strftime("%a %-m/%-d").upper()
     rec = f"{w}-{l}" + (f"-{pu}" if pu else "")
     vibe = "W night. Bag secured." if units > 0 else ("Rough one. Same process tomorrow." if units < 0 else "Broke even. We move.")
-    lines = [f"<b>{day} RECAP</b>", f"{rec}, {units:+.2f}u", ""]
-    lines += [f"{n}: {'+' if units >= 0 else '-'}${abs(units * s):,.0f}" for n, s in ACCOUNTS]
+    lines = [f"<b>{day} RECAP</b>", f"{rec}, {units:+.2f}u"]
     lines += ["", vibe]
     once(state, f"recap|{d}", "\n".join(lines))
 
