@@ -264,25 +264,30 @@ def live(state, p, e):
     m, score, pts = margin(e, p)
     if t["state"] == "in":
         queue("tip", f"tip|{key}", label(p))
-        if t.get("name") == "STATUS_HALFTIME":
-            extra = f"\non pace for about {pts * 2}, line's {p['line']:g}" if is_total(p) else ""
-            if m > 0: status = f"up {abs(m):g} on the number {say('half_up')}"
-            elif m == 0: status = f"dead on the number {say('half_even')}"
-            else: status = f"down {abs(m):g} on the number {say('half_down')}"
-            queue("half", f"half|{key}", f"<b>HALF: {label(p)}</b>\n{score}{extra}\n{status}")
         period, secs = st.get("period", 1), clock_secs(st)
-        if period >= 2 and secs <= SWEAT_SECS:
-            if is_total(p):
-                elapsed = (period - 1) * 1200 + (1200 - secs) if period <= 2 else 2400
-                proj = pts / elapsed * 2400 if elapsed else pts
-                close = abs(proj - p["line"]) <= SWEAT_TOTAL
-            else:
-                close = abs(m) <= SWEAT_SPREAD
+        halftime = t.get("name") == "STATUS_HALFTIME"
+        # spreads: m is how much we're covering by. totals: judge by pace, not points so far
+        if is_total(p):
+            elapsed = 1200 if halftime else ((period - 1) * 1200 + (1200 - secs) if period <= 2 else 2400)
+            proj = pts / elapsed * 2400 if elapsed else pts
+            m = round((proj - p["line"]) if p["pick"] == "Over" else (p["line"] - proj), 1)
+            where = f"on pace for {proj:.0f}, line's {p['line']:g}\n"
+            tag = lambda n: f"{abs(n):g} {'under' if (p['pick'] == 'Under') == (n > 0) else 'over'} pace"
+        else:
+            where = ""
+            tag = lambda n: f"{abs(n):g} on the number"
+        if halftime:
+            if m > 0: status = f"up {tag(m)} {say('half_up')}"
+            elif m == 0: status = f"right on pace {say('half_even')}" if is_total(p) else f"dead on the number {say('half_even')}"
+            else: status = f"down {tag(m)} {say('half_down')}"
+            queue("half", f"half|{key}", f"<b>HALF: {label(p)}</b>\n{score}\n{where}{status}")
+        if period >= 2 and secs <= SWEAT_SECS and not halftime:
+            close = abs(m) <= (SWEAT_TOTAL if is_total(p) else SWEAT_SPREAD)
             if close:
-                if m > 0: msg = f"up {abs(m):g} on the number {say('sweat_up')}"
-                elif m < 0: msg = f"down {abs(m):g} on the number {say('sweat_down')}"
-                else: msg = f"dead on the number {say('sweat_even')}"
-                queue("sweat", f"sweat|{key}|{period}", f"<b>SWEAT: {label(p)}</b>\n{st.get('displayClock')} left. {score}\n{msg}")
+                if m > 0: msg = f"up {tag(m)} {say('sweat_up')}"
+                elif m < 0: msg = f"down {tag(m)} {say('sweat_down')}"
+                else: msg = f"right on it {say('sweat_even')}"
+                queue("sweat", f"sweat|{key}|{period}", f"<b>SWEAT: {label(p)}</b>\n{st.get('displayClock')} left. {score}\n{where}{msg}")
     elif t["state"] == "post" and t.get("completed"):
         r = "W" if m > 0 else ("L" if m < 0 else "P")
         state.setdefault("results", {})[key] = r
