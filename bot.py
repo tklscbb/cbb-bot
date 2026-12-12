@@ -267,10 +267,10 @@ def tomorrow_lines(state):
             once(state, f"posted|{d}|{th}", f"<b>{day} lines are {int(th*100)}%+ up</b> ({withodds}/{len(ev)} games) cards cooking stay ready")
 
 LOOP_SECS = 30          # how often to check while a game is live
-LOOP_MAX_MIN = 50       # stay awake at most this long per run
+LOOP_MAX_MIN = 330      # stay awake through the whole slate (GitHub allows 6h)
 
 def run_once(state):
-    """One pass over the cards. Returns True if any card game is live or about to tip."""
+    """One pass over the cards. Returns True if any card game is live or tips within 90 min."""
     _sb.clear()
     hot = False
     try:
@@ -290,7 +290,7 @@ def run_once(state):
                 if st == "in": hot = True
                 elif st == "pre":
                     tip = datetime.fromisoformat(e["date"].replace("Z", "+00:00"))
-                    if tip - now() < timedelta(minutes=10): hot = True
+                    if tip - now() < timedelta(minutes=90): hot = True
                 line_moves(state, p, e)
                 live(state, p, e)
             except Exception as ex:
