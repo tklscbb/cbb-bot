@@ -339,6 +339,10 @@ def tomorrow_lines(state):
         if pct >= th:
             once(state, f"posted|{d}|{th}", f"<b>{day} lines are {int(th*100)}%+ up</b> ({withodds}/{len(ev)} games) {say('lines_up')}")
 
+# dates listed in hold.txt (one per line, YYYY-MM-DD) are skipped completely until removed
+try: HOLD = {l.strip() for l in open("hold.txt") if l.strip()}
+except Exception: HOLD = set()
+
 LOOP_SECS = 30          # how often to check while a game is live
 LOOP_MAX_MIN = 330      # stay awake through the whole slate (GitHub allows 6h)
 
@@ -353,7 +357,7 @@ def run_once(state):
     today = now().date()
     for d in (today - timedelta(days=1), today, today + timedelta(days=1)):
         d = d.isoformat(); picks = cards.get(d, [])
-        if not picks: continue
+        if not picks or d in HOLD: continue
         if d >= today.isoformat(): card_posted(state, d, picks)
         for p in picks:
             try:
