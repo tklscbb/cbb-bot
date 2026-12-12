@@ -3,7 +3,7 @@ Runs every few minutes on GitHub Actions. Reads the night's card from the
 published Edge Strategy tab, watches DraftKings lines and live ESPN scores,
 and texts you on Telegram.
 """
-import csv, io, json, os, re, difflib
+import csv, io, json, os, re, difflib, random
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import requests
@@ -184,8 +184,57 @@ def card_posted(state, d, picks):
         fire = " 🔥" if i <= 2 else ""
         lines.append(f"{i}. <b>{label(p)}</b> ({fmt_odds(p['odds'])}){fire}")
         if not is_total(p): lines.append(f"    {p['matchup']}")
-    lines += ["", "1u each lock these fuckers in"]
+    lines += ["", say("card")]
     once(state, f"card|{d}", "\n".join(lines))
+
+# --------------------------------------------------------------- phrases
+# a random one gets picked each time so it doesn't read like a bot
+P = {
+    "card": ["1u each lock these fuckers in", "1u each. get your bets in", "1u a piece lets eat",
+             "1u each dont be late on these", "1u each.. tail or regret it"],
+    "move_ours": ["we're beating the fuckin market AGAIN", "books are chasing us lmao", "told yall to get in early",
+                  "market agrees with us.. as it should", "CLV merchants"],
+    "move_against": ["who gives a fuck still riding", "doesnt matter we got the better number earlier.. riding",
+                     "market can cry about it", "unbothered. still love it"],
+    "move_juice": ["same number just the juice moving nothing to cry about", "just juice moving, number's the same",
+                   "books fuckin with the juice, number didnt move"],
+    "tip": ["lets fuckin RIDE", "here we go", "LFG", "lock in boys", "showtime"],
+    "half_up": ["cooking these clowns", "right where we want it", "cruising", "comfy.. dont get cocky"],
+    "half_even": ["coin flip half fuck it", "dead even, 2nd half decides it", "sitting on the number, its a game"],
+    "half_down": ["need a big fuckin 2nd half", "work to do", "not over yet relax", "lets see a 2nd half push"],
+    "sweat_up": ["HOLD the fuck on", "dont fuckin choke", "just close it out", "few more possessions.. breathe"],
+    "sweat_down": ["need a fuckin bucket", "need a stop and a score", "come on man", "gonna need some magic"],
+    "sweat_even": ["brutal as fuck", "right on the number.. sick", "this is gonna come down to the last shot"],
+    "win": ["never fuckin doubted it", "too easy", "cash it", "money", "pay me"],
+    "loss": ["fuck it onto the next", "happens. next one", "shake it off", "variance. we move"],
+    "push": ["money back", "push.. whatever", "nobody wins"],
+    "recap_w": ["W NIGHT bag fuckin secured", "another W night", "printing", "books in shambles"],
+    "recap_l": ["rough one fuck it same process tmrw", "L night. trust the process", "bad night happens, long run is what matters"],
+    "recap_even": ["broke even fuck it we move", "even night. we move"],
+    "lines_up": ["cards cooking stay ready", "card drops soon", "running the numbers now"],
+}
+def say(k): return random.choice(P[k])
+
+# alerts that happen at the same time get grouped into one message
+_buf = {}
+def queue(kind, key, text):
+    _buf.setdefault(kind, []).append((key, text))
+
+def flush(state):
+    heads = {"move": "LINE MOVES", "tip": "JUST TIPPED", "half": "HALFTIME", "sweat": "SWEAT ALERT", "final": "FINALS"}
+    for kind in ("move", "tip", "half", "sweat", "final"):
+        items = [(k, t) for k, t in _buf.get(kind, []) if k not in state["sent"]]
+        if not items: continue
+        if len(items) == 1:
+            text = items[0][1]
+            if kind == "tip": text = f"<b>{text}</b> just tipped {say('tip')}"
+        else:
+            body = "\n\n".join(t for _, t in items) if kind != "tip" else "\n".join(f"<b>{t}</b>" for _, t in items)
+            text = f"<b>{heads[kind]} ({len(items)})</b>\n\n{body}"
+            if kind == "tip": text += f"\n\n{say('tip')}"
+        if send(text):
+            for k, _ in items: state["sent"][k] = now().isoformat()
+    _buf.clear()
 
 def line_moves(state, p, e):
     st = e["competitions"][0]["status"]["type"]["state"]
@@ -200,12 +249,12 @@ def line_moves(state, p, e):
     vs_bet = ln - p["line"]
     if is_total(p): ours = (vs_bet < 0) if p["pick"] == "Under" else (vs_bet > 0)
     else: ours = vs_bet < 0
-    if vs_bet == 0: tag = "same number just the juice moving nothing to cry about"
-    elif ours: tag = f"moved {abs(vs_bet):g} our way.. we're beating the fuckin market AGAIN"
-    else: tag = f"moved {abs(vs_bet):g} against us who gives a fuck still riding"
-    if is_total(p): now_s = f"{ln:g}"
-    else: now_s = fmt_line(ln)
-    send(f"<b>Line move: {label(p)}</b>\nwe got {p['line'] if is_total(p) else fmt_line(p['line'])} ({fmt_odds(p['odds'])}) its {now_s} ({fmt_odds(od)}) now\n{tag}")
+    if vs_bet == 0: tag = say("move_juice")
+    elif ours: tag = f"moved {abs(vs_bet):g} our way.. {say('move_ours')}"
+    else: tag = f"moved {abs(vs_bet):g} against us {say('move_against')}"
+    now_s = f"{ln:g}" if is_total(p) else fmt_line(ln)
+    got = f"{p['line']:g}" if is_total(p) else fmt_line(p['line'])
+    queue("move", f"move|{key}|{ln:g}|{od}", f"<b>{label(p)}</b>\nwe got {got} ({fmt_odds(p['odds'])}) its {now_s} ({fmt_odds(od)}) now\n{tag}")
     state["lines"][key] = {"line": ln, "odds": od}
 
 def live(state, p, e):
@@ -214,14 +263,13 @@ def live(state, p, e):
     if t["state"] == "pre": return
     m, score, pts = margin(e, p)
     if t["state"] == "in":
-        once(state, f"tip|{key}", f"<b>{label(p)}</b> just tipped lets fuckin RIDE")
+        queue("tip", f"tip|{key}", label(p))
         if t.get("name") == "STATUS_HALFTIME":
-            extra = ""
-            if is_total(p): extra = f"\nOn pace for about {pts * 2}, line's {p['line']:g}."
-            if m > 0: status = f"up {abs(m):g} on the number cooking these clowns"
-            elif m == 0: status = "dead on the number coin flip half fuck it"
-            else: status = f"down {abs(m):g} on the number need a big fuckin 2nd half"
-            once(state, f"half|{key}", f"<b>HALF: {label(p)}</b>\n{score}{extra}\n{status}")
+            extra = f"\non pace for about {pts * 2}, line's {p['line']:g}" if is_total(p) else ""
+            if m > 0: status = f"up {abs(m):g} on the number {say('half_up')}"
+            elif m == 0: status = f"dead on the number {say('half_even')}"
+            else: status = f"down {abs(m):g} on the number {say('half_down')}"
+            queue("half", f"half|{key}", f"<b>HALF: {label(p)}</b>\n{score}{extra}\n{status}")
         period, secs = st.get("period", 1), clock_secs(st)
         if period >= 2 and secs <= SWEAT_SECS:
             if is_total(p):
@@ -231,13 +279,15 @@ def live(state, p, e):
             else:
                 close = abs(m) <= SWEAT_SPREAD
             if close:
-                msg = f"up {abs(m):g} on the number HOLD the fuck on" if m > 0 else (f"down {abs(m):g} on the number need a fuckin bucket" if m < 0 else "dead on the number brutal as fuck")
-                once(state, f"sweat|{key}|{period}", f"<b>SWEAT ALERT: {label(p)}</b>\n{st.get('displayClock')} left. {score}\n{msg}")
+                if m > 0: msg = f"up {abs(m):g} on the number {say('sweat_up')}"
+                elif m < 0: msg = f"down {abs(m):g} on the number {say('sweat_down')}"
+                else: msg = f"dead on the number {say('sweat_even')}"
+                queue("sweat", f"sweat|{key}|{period}", f"<b>SWEAT: {label(p)}</b>\n{st.get('displayClock')} left. {score}\n{msg}")
     elif t["state"] == "post" and t.get("completed"):
         r = "W" if m > 0 else ("L" if m < 0 else "P")
         state.setdefault("results", {})[key] = r
-        head = {"W": f"<b>CASHHH {label(p)}</b> ✅ never fuckin doubted it", "L": f"<b>L. {label(p)}</b> didnt get there.. fuck it onto the next", "P": f"<b>push {label(p)}</b> money back"}[r]
-        once(state, f"final|{key}", f"{head}\nFinal: {score}")
+        head = {"W": f"<b>CASHHH {label(p)}</b> ✅ {say('win')}", "L": f"<b>L {label(p)}</b> {say('loss')}", "P": f"<b>push {label(p)}</b> {say('push')}"}[r]
+        queue("final", f"final|{key}", f"{head}\nfinal: {score}")
 
 def recap(state, d, picks):
     res = state.get("results", {})
@@ -247,10 +297,9 @@ def recap(state, d, picks):
     units = sum(payout(p["odds"], 1) if res[f"{d}|{label(p)}"] == "W" else (-1 if res[f"{d}|{label(p)}"] == "L" else 0) for p in picks)
     day = datetime.fromisoformat(d).strftime("%a %-m/%-d").upper()
     rec = f"{w}-{l}" + (f"-{pu}" if pu else "")
-    vibe = "W NIGHT bag fuckin secured" if units > 0 else ("rough one fuck it same process tmrw" if units < 0 else "broke even fuck it we move")
-    lines = [f"<b>{day} RECAP</b>", f"{rec}, {units:+.2f}u"]
-    lines += ["", vibe]
-    once(state, f"recap|{d}", "\n".join(lines))
+    vibe = say("recap_w") if units > 0 else (say("recap_l") if units < 0 else say("recap_even"))
+    flush(state)   # finals go out before the recap
+    once(state, f"recap|{d}", "\n".join([f"<b>{day} RECAP</b>", f"{rec}, {units:+.2f}u", "", vibe]))
 
 def tomorrow_lines(state):
     """Heads-up when DraftKings has posted most of tomorrow's lines."""
@@ -264,7 +313,7 @@ def tomorrow_lines(state):
     day = datetime.fromisoformat(d).strftime("%a %-m/%-d").upper()
     for th in (0.5, 0.9):
         if pct >= th:
-            once(state, f"posted|{d}|{th}", f"<b>{day} lines are {int(th*100)}%+ up</b> ({withodds}/{len(ev)} games) cards cooking stay ready")
+            once(state, f"posted|{d}|{th}", f"<b>{day} lines are {int(th*100)}%+ up</b> ({withodds}/{len(ev)} games) {say('lines_up')}")
 
 LOOP_SECS = 30          # how often to check while a game is live
 LOOP_MAX_MIN = 330      # stay awake through the whole slate (GitHub allows 6h)
@@ -296,6 +345,7 @@ def run_once(state):
             except Exception as ex:
                 print("error on", p["matchup"], ex)
         recap(state, d, picks)
+    flush(state)
     try: tomorrow_lines(state)
     except Exception as ex: print("tomorrow lines failed", ex)
     # keep state small: forget anything older than 5 days
