@@ -9,7 +9,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 58   # stays awake during live games for sweat watch
+    timeout-minutes: 350   # stays awake through the slate for sweat watch
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
