@@ -199,12 +199,23 @@ P = {
     "move_juice": ["same number just the juice moving nothing to cry about", "just juice moving, number's the same",
                    "books fuckin with the juice, number didnt move"],
     "tip": ["lets fuckin RIDE", "here we go", "LFG", "lock in boys", "showtime"],
-    "half_up": ["cooking these clowns", "right where we want it", "cruising", "comfy.. dont get cocky"],
-    "half_even": ["coin flip half fuck it", "dead even, 2nd half decides it", "sitting on the number, its a game"],
-    "half_down": ["need a big fuckin 2nd half", "work to do", "not over yet relax", "lets see a 2nd half push"],
-    "sweat_up": ["HOLD the fuck on", "dont fuckin choke", "just close it out", "few more possessions.. breathe"],
-    "sweat_down": ["need a fuckin bucket", "need a stop and a score", "come on man", "gonna need some magic"],
-    "sweat_even": ["brutal as fuck", "right on the number.. sick", "this is gonna come down to the last shot"],
+    # halftime
+    "h_sp_up": ["cooking these clowns", "right where we want it", "just keep doing this for 20 more", "covering with room to spare"],
+    "h_sp_dn": ["need a big fuckin 2nd half", "gotta wake the fuck up", "20 min to fix it", "need a run out of the locker room"],
+    "h_sp_even": ["coin flip half fuck it", "its a game, 2nd half decides it"],
+    "h_ov_up": ["points coming in bunches", "shootout loading", "keep chucking boys", "scoreboard working for us"],
+    "h_ov_dn": ["need these fuckers to start hitting", "someone make a shot PLEASE", "need some pace, too slow", "gonna need a track meet"],
+    "h_un_up": ["rock fight, love to see it", "nobody can score lmao", "grinding just how we like it", "bricks everywhere"],
+    "h_un_dn": ["need these fuckers to slow down", "play some defense PLEASE", "need a rock fight 2nd half", "too many buckets, need em to cool off"],
+    "h_tot_even": ["pace is dead on the number", "coin flip 2nd half"],
+    # last 5 minutes
+    "s_sp_up": ["HOLD the fuck on", "dont fuckin choke", "bleed the clock"],
+    "s_sp_dn": ["need a fuckin bucket", "need a stop and a score"],
+    "s_sp_even": ["brutal as fuck", "right on the number.. sick", "this is gonna come down to the last shot"],
+    "s_ov_dn": ["need a couple quick buckets", "foul and hit free throws lets go", "keep shooting"],
+    "s_ov_up": ["just keep scoring", "free throws gonna push it over"],
+    "s_un_dn": ["STOP FOULING", "run the clock out", "miss these free throws please"],
+    "s_un_up": ["just dribble it out", "no garbage threes please"],
     "win": ["never fuckin doubted it", "too easy", "cash it", "money", "pay me"],
     "loss": ["fuck it onto the next", "happens. next one", "shake it off", "variance. we move"],
     "push": ["money back", "push.. whatever", "nobody wins"],
@@ -276,18 +287,21 @@ def live(state, p, e):
         else:
             where = ""
             tag = lambda n: f"{abs(n):g} on the number"
+        # which phrase pool fits: spread, over or under, and whether it's going our way
+        kind = "sp" if not is_total(p) else ("ov" if p["pick"] == "Over" else "un")
+        side = "up" if m > 0 else ("dn" if m < 0 else "even")
         if halftime:
-            if m > 0: status = f"up {tag(m)} {say('half_up')}"
-            elif m == 0: status = f"right on pace {say('half_even')}" if is_total(p) else f"dead on the number {say('half_even')}"
-            else: status = f"down {tag(m)} {say('half_down')}"
-            queue("half", f"half|{key}", f"<b>HALF: {label(p)}</b>\n{score}\n{where}{status}")
+            pool = f"h_{kind}_{side}" if side != "even" else ("h_sp_even" if kind == "sp" else "h_tot_even")
+            if side == "even": head = "right on pace" if is_total(p) else "dead on the number"
+            else: head = f"{'up' if m > 0 else 'down'} {tag(m)}"
+            queue("half", f"half|{key}", f"<b>HALF: {label(p)}</b>\n{score}\n{where}{head} {say(pool)}")
         if period >= 2 and secs <= SWEAT_SECS and not halftime:
             close = abs(m) <= (SWEAT_TOTAL if is_total(p) else SWEAT_SPREAD)
             if close:
-                if m > 0: msg = f"up {tag(m)} {say('sweat_up')}"
-                elif m < 0: msg = f"down {tag(m)} {say('sweat_down')}"
-                else: msg = f"right on it {say('sweat_even')}"
-                queue("sweat", f"sweat|{key}|{period}", f"<b>SWEAT: {label(p)}</b>\n{st.get('displayClock')} left. {score}\n{where}{msg}")
+                if side == "even": pool = "s_sp_even" if kind == "sp" else ("s_ov_up" if kind == "ov" else "s_un_dn")
+                else: pool = f"s_{kind}_{side}"
+                head = "right on it" if side == "even" else f"{'up' if m > 0 else 'down'} {tag(m)}"
+                queue("sweat", f"sweat|{key}|{period}", f"<b>SWEAT: {label(p)}</b>\n{st.get('displayClock')} left. {score}\n{where}{head} {say(pool)}")
     elif t["state"] == "post" and t.get("completed"):
         r = "W" if m > 0 else ("L" if m < 0 else "P")
         state.setdefault("results", {})[key] = r
