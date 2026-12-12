@@ -287,12 +287,21 @@ def live(state, p, e):
         else:
             where = ""
             tag = lambda n: f"{abs(n):g} on the number"
+            if halftime:
+                # judge by pace: a -14 fav up 7 at the half is right where it needs to be
+                lead = m - p["line"]
+                pace = 2 * lead
+                m = pace + p["line"]
+                team = p["pick"]
+                where = f"{team} {'up' if lead > 0 else ('down' if lead < 0 else 'tied')}{'' if lead == 0 else f' {abs(lead):g}'}, pacing to {'win' if pace > 0 else 'lose'} by {abs(pace):g}\n" if pace else f"{team} tied, pacing even\n"
+                tag = lambda n: f"{abs(n):g} on pace"
         # which phrase pool fits: spread, over or under, and whether it's going our way
         kind = "sp" if not is_total(p) else ("ov" if p["pick"] == "Over" else "un")
         side = "up" if m > 0 else ("dn" if m < 0 else "even")
+        if halftime and abs(m) < 1: side = "even"   # within a point of pace = basically on it
         if halftime:
             pool = f"h_{kind}_{side}" if side != "even" else ("h_sp_even" if kind == "sp" else "h_tot_even")
-            if side == "even": head = "right on pace" if is_total(p) else "dead on the number"
+            if side == "even": head = "right on pace"
             else: head = f"{'up' if m > 0 else 'down'} {tag(m)}"
             queue("half", f"half|{key}", f"<b>HALF: {label(p)}</b>\n{score}\n{where}{head} {say(pool)}")
         if period >= 2 and secs <= SWEAT_SECS and not halftime:
