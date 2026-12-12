@@ -282,7 +282,7 @@ def live(state, p, e):
             elapsed = 1200 if halftime else ((period - 1) * 1200 + (1200 - secs) if period <= 2 else 2400)
             proj = pts / elapsed * 2400 if elapsed else pts
             m = round((proj - p["line"]) if p["pick"] == "Over" else (p["line"] - proj), 1)
-            where = f"on pace for {proj:.0f}, line's {p['line']:g}\n"
+            where = f"on pace for {proj:.0f}\n"
             tag = lambda n: f"{abs(n):g} {'under' if (p['pick'] == 'Under') == (n > 0) else 'over'} pace"
         else:
             where = ""
@@ -292,8 +292,7 @@ def live(state, p, e):
                 lead = m - p["line"]
                 pace = 2 * lead
                 m = pace + p["line"]
-                team = p["pick"]
-                where = f"{team} {'up' if lead > 0 else ('down' if lead < 0 else 'tied')}{'' if lead == 0 else f' {abs(lead):g}'}, pacing to {'win' if pace > 0 else 'lose'} by {abs(pace):g}\n" if pace else f"{team} tied, pacing even\n"
+                where = f"pacing to {'win' if pace > 0 else 'lose'} by {abs(pace):g}\n" if pace else "pacing even\n"
                 tag = lambda n: f"{abs(n):g} on pace"
         # which phrase pool fits: spread, over or under, and whether it's going our way
         kind = "sp" if not is_total(p) else ("ov" if p["pick"] == "Over" else "un")
@@ -301,16 +300,13 @@ def live(state, p, e):
         if halftime and abs(m) < 1: side = "even"   # within a point of pace = basically on it
         if halftime:
             pool = f"h_{kind}_{side}" if side != "even" else ("h_sp_even" if kind == "sp" else "h_tot_even")
-            if side == "even": head = "right on pace"
-            else: head = f"{'up' if m > 0 else 'down'} {tag(m)}"
-            queue("half", f"half|{key}", f"<b>HALF: {label(p)}</b>\n{score}\n{where}{head} {say(pool)}")
+            queue("half", f"half|{key}", f"<b>HALF: {label(p)}</b>\n{score}\n{where}{say(pool)}")
         if period >= 2 and secs <= SWEAT_SECS and not halftime:
             close = abs(m) <= (SWEAT_TOTAL if is_total(p) else SWEAT_SPREAD)
             if close:
                 if side == "even": pool = "s_sp_even" if kind == "sp" else ("s_ov_up" if kind == "ov" else "s_un_dn")
                 else: pool = f"s_{kind}_{side}"
-                head = "right on it" if side == "even" else f"{'up' if m > 0 else 'down'} {tag(m)}"
-                queue("sweat", f"sweat|{key}|{period}", f"<b>SWEAT: {label(p)}</b>\n{st.get('displayClock')} left. {score}\n{where}{head} {say(pool)}")
+                queue("sweat", f"sweat|{key}|{period}", f"<b>SWEAT: {label(p)}</b>\n{st.get('displayClock')} left. {score}\n{where}{say(pool)}")
     elif t["state"] == "post" and t.get("completed"):
         r = "W" if m > 0 else ("L" if m < 0 else "P")
         state.setdefault("results", {})[key] = r
